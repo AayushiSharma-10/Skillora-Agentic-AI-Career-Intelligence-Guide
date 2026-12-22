@@ -1,0 +1,143 @@
+{
+  "skills": [
+    "data analysis",
+    "python",
+    "sql",
+    "javascript",
+    "java",
+    "html",
+    "css",
+    "aws",
+    "azure",
+    "react",
+    "angular",
+    "node.js",
+    "express",
+    "django",
+    "mysql",
+    "git",
+    "machine learning",
+    "gcp",
+    "docker",
+    "kubernetes",
+    "vue",
+    "tensorflow",
+    "pytorch",
+    "scikit-learn",
+    "mongodb",
+    "deep learning",
+    "rest api"
+  ],
+  "aliases": {
+    "data analysis": [
+      "data analysis"
+    ],
+    "python": [
+      "python"
+    ],
+    "sql": [
+      "sql"
+    ],
+    "javascript": [
+      "javascript"
+    ],
+    "java": [
+      "java"
+    ],
+    "html": [
+      "html"
+    ],
+    "css": [
+      "css"
+    ],
+    "aws": [
+      "aws"
+    ],
+    "azure": [
+      "azure"
+    ],
+    "react": [
+      "react"
+    ],
+    "angular": [
+      "angular"
+    ],
+    "node.js": [
+      "node.js"
+    ],
+    "express": [
+      "express"
+    ],
+    "django": [
+      "django"
+    ],
+    "mysql": [
+      "mysql"
+    ],
+    "git": [
+      "git"
+    ],
+    "machine learning": [
+      "machine learning"
+    ],
+    "gcp": [
+      "gcp"
+    ],
+    "docker": [
+      "docker"
+    ],
+    "kubernetes": [
+      "kubernetes"
+    ],
+    "vue": [
+      "vue"
+    ],
+    "tensorflow": [
+      "tensorflow"
+    ],
+    "pytorch": [
+      "pytorch"
+    ],
+    "scikit-learn": [
+      "scikit-learn"
+    ],
+    "mongodb": [
+      "mongodb"
+    ],
+    "deep learning": [
+      "deep learning"
+    ],
+    "rest api": [
+      "rest api"
+    ]
+  },
+  "frequencies": {
+    "data analysis": 1366,
+    "python": 497,
+    "sql": 473,
+    "javascript": 340,
+    "java": 326,
+    "html": 272,
+    "css": 272,
+    "aws": 175,
+    "azure": 175,
+    "react": 154,
+    "angular": 123,
+    "node.js": 114,
+    "express": 93,
+    "django": 93,
+    "mysql": 86,
+    "git": 83,
+    "machine learning": 80,
+    "gcp": 76,
+    "docker": 71,
+    "kubernetes": 71,
+    "vue": 66,
+    "tensorflow": 52,
+    "pytorch": 52,
+    "scikit-learn": 52,
+    "mongodb": 44,
+    "deep learning": 28,
+    "rest api": 22
+  }
+}
