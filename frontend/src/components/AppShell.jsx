@@ -7,8 +7,12 @@ const NAV = [
   { to: "/upload", label: "My Resumes" },
   { to: "/resume-intelligence", label: "Resume Intelligence" },
   { to: "/jobs", label: "Job Search" },
+  { to: "/job-intelligence", label: "Job Intelligence" },
   { to: "/match", label: "Match & Roadmap" },
+  { to: "/skill-gap-learning", label: "Skill Gap & Learning" },
   { to: "/assistant", label: "Career Assistant" },
+  { to: "/student-memory", label: "Memory" },
+  { to: "/career-intelligence", label: "Career Intelligence" },
 ];
 
 export default function AppShell() {

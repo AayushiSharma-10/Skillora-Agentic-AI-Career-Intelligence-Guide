@@ -1,0 +1,55 @@
+.sgl-page { display: grid; gap: 1rem; }
+.sgl-field, .sgl-evidence-form label, .sgl-target-grid label { display: grid; gap: 0.42rem; font-weight: 600; }
+.sgl-field select, .sgl-evidence-form input, .sgl-evidence-form select, .sgl-evidence-form textarea,
+.sgl-target-grid input {
+  width: 100%; min-height: 2.75rem; border: 1px solid var(--line); border-radius: 0.65rem;
+  padding: 0.65rem 0.8rem; color: var(--ink); background: var(--surface);
+}
+.sgl-evidence-form textarea { resize: vertical; }
+.sgl-small-action { margin-top: 0.75rem; }
+.sgl-muted { color: var(--muted); }
+.sgl-skill-list, .sgl-evidence-form, .sgl-gap-list, .sgl-roadmap-list { display: grid; gap: 0.75rem; margin-top: 0.9rem; }
+.sgl-skill, .sgl-gap-card, .sgl-roadmap-card {
+  border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.85rem;
+}
+.sgl-skill { display: grid; gap: 0.45rem; }
+.sgl-skill > div:first-child, .sgl-skill-meta, .sgl-gap-heading, .sgl-roadmap-heading {
+  display: flex; justify-content: space-between; align-items: center; gap: 0.65rem;
+}
+.sgl-skill > div:first-child span, .sgl-skill small { color: var(--muted); }
+.sgl-skill-meta { justify-content: flex-start; }
+.sgl-status, .sgl-priority {
+  border-radius: 999px; padding: 0.25rem 0.55rem; font-size: 0.78rem; font-weight: 700;
+  background: var(--teal-soft); color: var(--teal-deep);
+}
+.sgl-status-inferred, .sgl-status-needs_verification { background: var(--amber-soft); color: var(--amber-deep); }
+.sgl-status-completed { background: rgba(5,150,105,.12); color: var(--good); }
+.sgl-priority-high { background: rgba(220,38,38,.1); color: var(--danger); }
+.sgl-priority-medium { background: var(--amber-soft); color: var(--amber-deep); }
+.sgl-priority-low { background: var(--teal-soft); color: var(--teal-deep); }
+.sgl-target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 0.8rem; }
+.sgl-label { display: block; margin-bottom: 0.42rem; }
+.sgl-job-list { display: grid; gap: 0.5rem; max-height: 18rem; overflow: auto; }
+.sgl-job-choice { display: flex; align-items: flex-start; gap: 0.55rem; border: 1px solid var(--line); border-radius: 0.65rem; padding: 0.65rem; }
+.sgl-job-choice span { display: grid; gap: 0.15rem; }
+.sgl-job-choice small { color: var(--muted); }
+.sgl-analyze { margin-top: 1rem; }
+.sgl-report-stats { margin: 0.9rem 0; }
+.sgl-section { margin-top: 1.25rem; }
+.sgl-gap-card small { color: var(--muted); }
+.sgl-explanation { color: var(--muted); margin-top: 0.4rem; }
+.sgl-limitations { margin-top: 1rem; padding: 0.85rem; border-radius: 0.65rem; background: var(--surface); }
+.sgl-consent { margin: 1rem 0; }
+.sgl-roadmap-heading > div { display: grid; gap: 0.25rem; }
+.sgl-roadmap-heading span:first-child { color: var(--muted); font-size: 0.85rem; }
+.sgl-roadmap-card p { margin-top: 0.55rem; color: var(--ink-soft); }
+.sgl-progress-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.8rem; }
+.sgl-activity-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; margin-top: 0.8rem; }
+.sgl-activity-evidence label { display: grid; gap: 0.35rem; font-weight: 600; }
+.sgl-activity-evidence textarea { width: 100%; border: 1px solid var(--line); border-radius: 0.65rem; padding: 0.65rem 0.8rem; resize: vertical; }
+.sgl-roadmap-links { display: flex; flex-wrap: wrap; gap: 0.65rem; margin-top: 0.75rem; }
+@media (max-width: 760px) {
+  .sgl-target-grid { grid-template-columns: 1fr; }
+  .sgl-activity-evidence { grid-template-columns: 1fr; }
+  .sgl-skill > div:first-child, .sgl-gap-heading, .sgl-roadmap-heading { align-items: flex-start; flex-direction: column; }
+}

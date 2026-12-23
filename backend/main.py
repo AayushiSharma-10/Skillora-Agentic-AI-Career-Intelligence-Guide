@@ -13,6 +13,17 @@ from agent.agent_config import AgentSettings
 from agent.career_tools import create_career_tool_registry
 from agent.routes import router as agent_router
 from api.ai_routes import router as ai_router
+from api.job_intelligence_routes import router as job_intelligence_router
+from api.learning_intelligence_routes import (
+    learning_router,
+    skill_gap_router,
+)
+from api.student_memory_routes import router as student_memory_router
+from api.orchestration_routes import router as orchestration_router
+from api.career_intelligence_routes import (
+    career_router,
+    goal_router,
+)
 from api.routes import router as api_router
 from api.resume_intelligence_routes import router as resume_intelligence_router
 from config import CORS_ORIGINS
@@ -55,5 +66,12 @@ app.add_middleware(
 )
 app.include_router(api_router)
 app.include_router(ai_router)
+app.include_router(job_intelligence_router)
 app.include_router(resume_intelligence_router)
+app.include_router(skill_gap_router)
+app.include_router(learning_router)
+app.include_router(student_memory_router)
+app.include_router(orchestration_router)
+app.include_router(career_router)
+app.include_router(goal_router)
 app.include_router(agent_router)

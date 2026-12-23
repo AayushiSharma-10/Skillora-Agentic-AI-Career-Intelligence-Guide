@@ -19,7 +19,21 @@ from api.routes import issue_token, router
 from auth import get_db
 import database
 from database import Base
-from models import Job, MatchResult, Resume, User
+from models import (
+    AIUsageLog,
+    Job,
+    JobIntelligenceAnalysis,
+    LearningActivity,
+    LearningGapReport,
+    LearningRoadmap,
+    MatchResult,
+    CareerGoal,
+    Resume,
+    StudentSkillEvidence,
+    StudentCareerMemory,
+    StudentMemorySetting,
+    User,
+)
 
 
 engine = create_engine(
@@ -360,6 +374,9 @@ def test_fastapi_docs_and_fresh_database_migration(tmp_path, monkeypatch):
     assert "/ai/resumes/{resume_id}/career-insights" in app.openapi()["paths"]
     assert "/resume-intelligence/{resume_id}/analyze" in app.openapi()["paths"]
     assert "/resume-intelligence/{resume_id}/report" in app.openapi()["paths"]
+    assert "/job-intelligence/jobs/{job_id}/analyze" in app.openapi()["paths"]
+    assert "/job-intelligence/jobs/{job_id}/suitability" in app.openapi()["paths"]
+    assert "/job-intelligence/compare" in app.openapi()["paths"]
     migrated_tables = set(inspect(migration_engine).get_table_names())
     assert {
         "users",
@@ -369,6 +386,14 @@ def test_fastapi_docs_and_fresh_database_migration(tmp_path, monkeypatch):
         "ai_usage_logs",
         "resume_intelligence_reports",
         "resume_suggestion_decisions",
+        "job_intelligence_analyses",
+        "student_skill_evidence",
+        "learning_gap_reports",
+        "learning_roadmaps",
+        "learning_activities",
+        "student_memory_settings",
+        "student_career_memories",
+        "career_goals",
         "alembic_version",
     } <= migrated_tables
 
@@ -455,12 +480,115 @@ def _ai_test_outputs():
     }
 
 
+def _job_analysis_output():
+    return json.dumps(
+        {
+            "summary": "The role builds Python services and expects backend experience.",
+            "summary_evidence": ["Python experience required"],
+            "requirements": [
+                {
+                    "claim": "Python experience",
+                    "classification": "explicit",
+                    "evidence": ["Python experience required"],
+                    "category": "technical_skill",
+                    "importance": "must_have",
+                }
+            ],
+            "responsibilities": [
+                {
+                    "claim": "Build APIs with PostgreSQL",
+                    "classification": "explicit",
+                    "evidence": ["Build APIs with PostgreSQL"],
+                }
+            ],
+            "experience_requirements": [],
+            "education_requirements": [],
+            "certifications": [],
+            "limitations": ["The description does not state a salary range."],
+        }
+    )
+
+
+def _job_suitability_output():
+    return json.dumps(
+        {
+            "summary": "The resume contains relevant Python API evidence.",
+            "summary_evidence": {
+                "job_evidence": ["Python experience required"],
+                "resume_evidence": ["Built Python APIs."],
+            },
+            "overall_assessment": "moderate",
+            "findings": [
+                {
+                    "requirement": "Python experience",
+                    "fit": "matched",
+                    "reasoning": "The resume describes building Python APIs.",
+                    "job_evidence": ["Python experience required"],
+                    "resume_evidence": ["Built Python APIs."],
+                }
+            ],
+            "limitations": ["The assessment uses only text extracted from the resume."],
+        }
+    )
+
+
+def _job_suitability_generation_output():
+    return json.dumps(
+        {
+            "job_analysis": json.loads(_job_analysis_output()),
+            "suitability": json.loads(_job_suitability_output()),
+        }
+    )
+
+
+def _learning_roadmap_output():
+    return json.dumps(
+        {
+            "learning_goal": "Become practice-ready for Python backend work",
+            "summary": "Build foundations, then demonstrate PostgreSQL-backed API work.",
+            "limitations": [
+                "This roadmap does not guarantee employment.",
+                "Specific course providers are not verified.",
+            ],
+            "stages": [
+                {
+                    "stage": "Foundation",
+                    "skill_name": "PostgreSQL",
+                    "learning_objective": "Understand SQL joins and database design",
+                    "prerequisites": ["SQL basics"],
+                    "practical_exercises": ["Write joins", "Design tables"],
+                    "mini_project": "Build a small relational schema",
+                    "portfolio_project": "Publish a documented PostgreSQL-backed project",
+                    "estimated_duration": "2 weeks",
+                    "completion_criteria": "Submit project evidence and personal notes",
+                    "evidence_required": "Student-entered project evidence",
+                }
+            ],
+        }
+    )
+
+
 def create_ai_test_app(provider, settings):
     from ai.services.ai_service import AIService
     from api.ai_routes import router as ai_router
+    from api.job_intelligence_routes import router as job_intelligence_router
+    from api.learning_intelligence_routes import (
+        learning_router,
+        skill_gap_router,
+    )
+    from api.student_memory_routes import router as student_memory_router
+    from api.orchestration_routes import router as orchestration_router
+    from api.career_intelligence_routes import career_router, goal_router
 
     app = FastAPI()
     app.include_router(ai_router)
+    app.include_router(job_intelligence_router)
+    app.include_router(skill_gap_router)
+    app.include_router(learning_router)
+    app.include_router(student_memory_router)
+    app.include_router(orchestration_router)
+    app.include_router(career_router)
+    app.include_router(goal_router)
     app.state.ai_settings = settings
     app.state.ai_service = AIService(provider, settings)
 
@@ -487,6 +615,399 @@ def _ai_settings(request_limit=10, api_key="test-api-key"):
         max_output_tokens=500,
         requests_per_hour=request_limit,
     )
+
+
+def test_job_analysis_requires_consent_and_invalidates_cache_on_job_change():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Job Student",
+            email="job-intelligence@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        job = Job(
+            title="Python Engineer",
+            description="Python experience required. Build APIs with PostgreSQL.",
+            required_skills=json.dumps(["Python", "PostgreSQL"]),
+        )
+        db.add_all([student, job])
+        db.commit()
+        db.refresh(student)
+        db.refresh(job)
+        job_id = job.id
+        token = issue_token(student)["access_token"]
+
+    provider = FakeAIProvider({"skillora_job_analysis": _job_analysis_output()})
+    app = create_ai_test_app(provider, _ai_settings())
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        denied = client.post(
+            f"/job-intelligence/jobs/{job_id}/analyze",
+            headers=headers,
+            json={},
+        )
+        analyzed = client.post(
+            f"/job-intelligence/jobs/{job_id}/analyze",
+            headers=headers,
+            json={"consent_to_external_processing": True},
+        )
+        cached = client.get(
+            f"/job-intelligence/jobs/{job_id}/analysis",
+            headers=headers,
+        )
+
+    assert denied.status_code == 400
+    assert denied.json()["code"] == "consent_required"
+    assert analyzed.status_code == 200
+    assert analyzed.json()["requirements"][0]["evidence"] == [
+        "Python experience required"
+    ]
+    assert analyzed.json()["job"]["skill_tags"] == ["Python", "PostgreSQL"]
+    assert cached.status_code == 200
+    assert len(provider.calls) == 1
+    assert "untrusted quoted content" in provider.calls[0]["system_prompt"]
+    with TestingSessionLocal() as db:
+        job = db.query(Job).filter(Job.id == job_id).one()
+        job.description += " Remote work is available."
+        db.commit()
+
+    with TestClient(app) as client:
+        invalidated = client.get(
+            f"/job-intelligence/jobs/{job_id}/analysis",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    assert invalidated.status_code == 404
+    assert invalidated.json()["code"] == "analysis_not_found"
+
+
+def test_job_analysis_rejects_non_verbatim_evidence():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Job Student",
+            email="invalid-evidence@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        job = Job(
+            title="Python Engineer",
+            description="Python experience required.",
+            required_skills="[]",
+        )
+        db.add_all([student, job])
+        db.commit()
+        db.refresh(student)
+        db.refresh(job)
+        token = issue_token(student)["access_token"]
+        job_id = job.id
+    invalid = json.loads(_job_analysis_output())
+    invalid["requirements"][0]["evidence"] = ["C++ expertise is mandatory"]
+    provider = FakeAIProvider({"skillora_job_analysis": json.dumps(invalid)})
+
+    with TestClient(create_ai_test_app(provider, _ai_settings())) as client:
+        response = client.post(
+            f"/job-intelligence/jobs/{job_id}/analyze",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"consent_to_external_processing": True},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "ai_invalid_response"
+    with TestingSessionLocal() as db:
+        usage = db.query(AIUsageLog).one()
+        assert usage.status == "error"
+        assert usage.error_code == "ai_invalid_response"
+        assert db.query(JobIntelligenceAnalysis).count() == 0
+
+
+def test_job_suitability_requires_owned_resume_and_preserves_saved_scores():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Job Student",
+            email="job-fit@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        other = User(
+            name="Other Student",
+            email="job-fit-other@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        job = Job(
+            title="Python Engineer",
+            description="Python experience required. Build APIs with PostgreSQL.",
+            required_skills=json.dumps(["Python"]),
+        )
+        db.add_all([student, other, job])
+        db.commit()
+        db.refresh(student)
+        db.refresh(other)
+        db.refresh(job)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Built Python APIs. jane@example.com",
+            skills=json.dumps(["Python"]),
+        )
+        db.add(resume)
+        db.commit()
+        db.refresh(resume)
+        match = MatchResult(
+            user_id=student.id,
+            resume_id=resume.id,
+            job_id=job.id,
+            skill_match=81.25,
+            semantic_match=72.5,
+            final_match=76.88,
+            matched_skills=json.dumps(["Python"]),
+            missing_skills=json.dumps(["PostgreSQL"]),
+        )
+        db.add(match)
+        db.commit()
+        db.refresh(match)
+        resume_id, job_id = resume.id, job.id
+        saved_match_id = match.id
+        student_token = issue_token(student)["access_token"]
+        other_token = issue_token(other)["access_token"]
+
+    provider = FakeAIProvider(
+        {
+            "skillora_job_analysis": _job_analysis_output(),
+            "skillora_job_suitability": _job_suitability_output(),
+        }
+    )
+    app = create_ai_test_app(provider, _ai_settings())
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {student_token}"}
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+        job_analysis = client.post(
+            f"/job-intelligence/jobs/{job_id}/analyze",
+            headers=headers,
+            json={"consent_to_external_processing": True},
+        )
+        cross_user = client.post(
+            f"/job-intelligence/jobs/{job_id}/suitability",
+            headers=other_headers,
+            json={
+                "resume_id": resume_id,
+                "consent_to_external_processing": True,
+            },
+        )
+        suitability = client.post(
+            f"/job-intelligence/jobs/{job_id}/suitability",
+            headers=headers,
+            json={
+                "resume_id": resume_id,
+                "consent_to_external_processing": True,
+            },
+        )
+
+    assert job_analysis.status_code == 200
+    assert cross_user.status_code == 404
+    assert cross_user.json()["code"] == "resume_not_found"
+    assert suitability.status_code == 200
+    assert suitability.json()["deterministic_match"] == {
+        "match_id": saved_match_id,
+        "skill_match": 81.25,
+        "semantic_match": 72.5,
+        "final_match": 76.88,
+        "matched_skills": ["Python"],
+        "missing_skills": ["PostgreSQL"],
+    }
+    assert suitability.json()["findings"][0]["fit"] == "matched"
+    assert "jane@example.com" not in provider.calls[-1]["user_prompt"]
+    assert len(provider.calls) == 2
+    with TestingSessionLocal() as db:
+        saved_match = db.query(MatchResult).filter(MatchResult.id == saved_match_id).one()
+        assert (
+            saved_match.skill_match,
+            saved_match.semantic_match,
+            saved_match.final_match,
+        ) == (81.25, 72.5, 76.88)
+
+
+def test_uncached_suitability_does_not_cache_resume_influenced_job_analysis():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Job Student",
+            email="uncached-job-fit@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        job = Job(
+            title="Python Engineer",
+            description="Python experience required. Build APIs with PostgreSQL.",
+            required_skills="[]",
+        )
+        db.add_all([student, job])
+        db.commit()
+        db.refresh(student)
+        db.refresh(job)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Built Python APIs.",
+            skills=json.dumps(["Python"]),
+        )
+        db.add(resume)
+        db.commit()
+        db.refresh(resume)
+        token = issue_token(student)["access_token"]
+        job_id, resume_id = job.id, resume.id
+    provider = FakeAIProvider(
+        {
+            "skillora_job_suitability_with_analysis": (
+                _job_suitability_generation_output()
+            )
+        }
+    )
+
+    with TestClient(create_ai_test_app(provider, _ai_settings())) as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        response = client.post(
+            f"/job-intelligence/jobs/{job_id}/suitability",
+            headers=headers,
+            json={
+                "resume_id": resume_id,
+                "consent_to_external_processing": True,
+            },
+        )
+        report = client.get(
+            f"/job-intelligence/jobs/{job_id}/analysis",
+            headers=headers,
+        )
+
+    assert response.status_code == 200
+    assert response.json()["deterministic_match"] is None
+    assert report.status_code == 404
+    assert len(provider.calls) == 1
+    with TestingSessionLocal() as db:
+        assert db.query(JobIntelligenceAnalysis).count() == 0
+
+
+def test_job_comparison_and_recommendations_use_only_owned_saved_matches():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Saved Match Student",
+            email="saved-match@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        other = User(
+            name="Other Student",
+            email="saved-match-other@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add_all([student, other])
+        db.commit()
+        db.refresh(student)
+        db.refresh(other)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python developer",
+            skills=json.dumps(["Python"]),
+        )
+        other_resume = Resume(
+            user_id=other.id,
+            resume_number=1,
+            filename="other.pdf",
+            file_path="unused",
+            extracted_text="Python developer",
+            skills=json.dumps(["Python"]),
+        )
+        jobs = [
+            Job(
+                title="Remote Python Engineer",
+                description="Python services",
+                required_skills=json.dumps(["Python"]),
+                location="Remote",
+                work_type="Remote",
+            ),
+            Job(
+                title="Onsite Python Engineer",
+                description="Python data tools",
+                required_skills=json.dumps(["Python"]),
+                location="Boston",
+                work_type="On-site",
+            ),
+        ]
+        db.add_all([resume, other_resume, *jobs])
+        db.commit()
+        db.refresh(resume)
+        db.refresh(other_resume)
+        for job in jobs:
+            db.refresh(job)
+        saved = MatchResult(
+            user_id=student.id,
+            resume_id=resume.id,
+            job_id=jobs[0].id,
+            skill_match=67,
+            semantic_match=71,
+            final_match=69,
+            matched_skills=json.dumps(["Python"]),
+            missing_skills="[]",
+        )
+        private_match = MatchResult(
+            user_id=other.id,
+            resume_id=other_resume.id,
+            job_id=jobs[1].id,
+            skill_match=99,
+            semantic_match=99,
+            final_match=99,
+            matched_skills=json.dumps(["Python"]),
+            missing_skills="[]",
+        )
+        db.add_all([saved, private_match])
+        db.commit()
+        db.refresh(saved)
+        saved_id, resume_id = saved.id, resume.id
+        other_resume_id = other_resume.id
+        job_ids = [job.id for job in jobs]
+        token = issue_token(student)["access_token"]
+
+    provider = FakeAIProvider({})
+    with TestClient(create_ai_test_app(provider, _ai_settings())) as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        recommendations = client.get(
+            "/job-intelligence/recommendations",
+            headers=headers,
+            params={"resume_id": resume_id, "location": "Remote", "skill": "python"},
+        )
+        comparison = client.post(
+            "/job-intelligence/compare",
+            headers=headers,
+            json={"job_ids": job_ids, "resume_id": resume_id},
+        )
+        cross_user = client.post(
+            "/job-intelligence/compare",
+            headers=headers,
+            json={"job_ids": job_ids, "resume_id": other_resume_id},
+        )
+
+    assert recommendations.status_code == 200
+    assert len(recommendations.json()["recommendations"]) == 1
+    assert recommendations.json()["recommendations"][0]["saved_match"]["final_match"] == 69
+    assert comparison.status_code == 200
+    assert comparison.json()["jobs"][0]["saved_match"]["match_id"] == saved_id
+    assert comparison.json()["jobs"][1]["saved_match"] is None
+    assert cross_user.status_code == 404
+    assert provider.calls == []
+    with TestingSessionLocal() as db:
+        saved = db.query(MatchResult).filter(MatchResult.id == saved_id).one()
+        assert saved.final_match == 69
 
 
 def test_ai_resume_analysis_requires_consent_and_redacts_contact_details():
@@ -1031,6 +1552,14 @@ def test_ai_usage_migration_preserves_existing_user_and_job_data(tmp_path, monke
     assert "agent_conversations" in inspector.get_table_names()
     assert "resume_intelligence_reports" in inspector.get_table_names()
     assert "resume_suggestion_decisions" in inspector.get_table_names()
+    assert "student_skill_evidence" in inspector.get_table_names()
+    assert "learning_gap_reports" in inspector.get_table_names()
+    assert "learning_roadmaps" in inspector.get_table_names()
+    assert "learning_activities" in inspector.get_table_names()
+    assert "job_intelligence_analyses" in inspector.get_table_names()
+    assert "student_memory_settings" in inspector.get_table_names()
+    assert "student_career_memories" in inspector.get_table_names()
+    assert "career_goals" in inspector.get_table_names()
     usage_columns = {column["name"] for column in inspector.get_columns("ai_usage_logs")}
     assert {
         "execution_status",
@@ -1240,6 +1769,13 @@ def test_agent_tool_catalog_exposes_only_strict_registered_schemas():
         "identify_resume_strengths_and_weaknesses",
         "generate_resume_improvements",
         "assess_resume_career_suitability",
+        "analyze_job_intelligence",
+        "compare_jobs",
+        "analyze_student_skill_gaps",
+        "generate_learning_roadmap",
+        "update_learning_progress",
+        "get_career_readiness_overview",
+        "get_career_progress",
     } == {tool["name"] for tool in tools}
     for tool in tools:
         assert tool["type"] == "function"
@@ -2221,3 +2757,645 @@ def test_career_agent_can_reuse_a_saved_resume_intelligence_report():
         "get_detailed_resume_profile"
     )
     assert response.json()["tool_activities"][0]["status"] == "completed"
+
+
+def test_phase6_profile_normalizes_duplicate_and_student_entered_evidence():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Learning Student",
+            email="learning-profile@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python and PostgreSQL project.",
+            skills=json.dumps(["Python", "Postgres"]),
+        )
+        db.add(resume)
+        db.commit()
+        db.refresh(resume)
+        db.add(
+            StudentSkillEvidence(
+                user_id=student.id,
+                resume_id=resume.id,
+                skill_name="Python",
+                normalized_name="python",
+                category="Programming languages",
+                proficiency="Intermediate",
+                evidence_source="student_entered",
+                evidence_description="Built a Python API project.",
+                confidence="medium",
+                verification_status="student_entered",
+            )
+        )
+        db.commit()
+        token = issue_token(student)["access_token"]
+        resume_id = resume.id
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        response = client.get(
+            "/skill-gap/profile",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"resume_id": resume_id},
+        )
+
+    assert response.status_code == 200
+    skills = {
+        item["normalized_name"]: item
+        for item in response.json()["skills"]
+    }
+    assert "python" in skills
+    assert "postgresql" in skills
+    assert skills["python"]["verification_status"] == "student_entered"
+    assert skills["python"]["proficiency"] == "Intermediate"
+
+
+def test_phase6_gap_analysis_required_preferred_and_cross_student_security():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        owner = User(
+            name="Owner",
+            email="gap-owner@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        other = User(
+            name="Other",
+            email="gap-other@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add_all([owner, other])
+        db.commit()
+        db.refresh(owner)
+        db.refresh(other)
+        resume = Resume(
+            user_id=owner.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python API experience.",
+            skills=json.dumps(["Python"]),
+        )
+        jobs = [
+            Job(
+                title="Python Engineer",
+                description="Python is required. PostgreSQL is preferred.",
+                required_skills=json.dumps(["Python", "PostgreSQL"]),
+                location="Remote",
+            ),
+            Job(
+                title="Backend Engineer",
+                description="Python and PostgreSQL backend.",
+                required_skills=json.dumps(["Python", "PostgreSQL"]),
+                location="Remote",
+            ),
+        ]
+        db.add_all([resume, *jobs])
+        db.commit()
+        db.refresh(resume)
+        for job in jobs:
+            db.refresh(job)
+        resume_id = resume.id
+        job_ids = [jobs[0].id, jobs[1].id]
+        owner_token = issue_token(owner)["access_token"]
+        other_token = issue_token(other)["access_token"]
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        cross_resume = client.post(
+            "/skill-gap/analyze",
+            headers={"Authorization": f"Bearer {other_token}"},
+            json={
+                "resume_id": resume_id,
+                "job_ids": job_ids,
+                "career_goal": None,
+                "consent_to_external_processing": False,
+            },
+        )
+        report = client.post(
+            "/skill-gap/analyze",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "resume_id": resume_id,
+                "job_ids": job_ids,
+                "career_goal": None,
+                "consent_to_external_processing": False,
+            },
+        )
+        general = client.post(
+            "/skill-gap/analyze",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "resume_id": resume_id,
+                "job_ids": [],
+                "career_goal": "Backend software engineer",
+                "consent_to_external_processing": False,
+            },
+        )
+
+    assert cross_resume.status_code == 404
+    assert report.status_code == 200
+    assert report.json()["target_job_ids"] == job_ids
+    assert report.json()["general_role_analysis"] is False
+    normalized = {
+        item["normalized_name"]: item
+        for item in report.json()["priorities"]
+    }
+    assert "python" in normalized
+    assert "postgresql" in normalized
+    assert normalized["postgresql"]["priority"] in {"high", "medium"}
+    assert general.status_code == 200
+    assert general.json()["general_role_analysis"] is True
+    assert general.json()["limitations"]
+
+
+def test_phase6_roadmap_requires_consent_and_progress_requires_confirmation():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Roadmap Student",
+            email="roadmap@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python experience.",
+            skills=json.dumps(["Python"]),
+        )
+        job = Job(
+            title="Backend Engineer",
+            description="Python and PostgreSQL required.",
+            required_skills=json.dumps(["Python", "PostgreSQL"]),
+        )
+        db.add_all([resume, job])
+        db.commit()
+        db.refresh(resume)
+        db.refresh(job)
+        resume_id, job_id = resume.id, job.id
+        token = issue_token(student)["access_token"]
+
+    provider = FakeAIProvider(
+        {"skillora_learning_roadmap": _learning_roadmap_output()}
+    )
+    app = create_ai_test_app(provider, _ai_settings())
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        denied = client.post(
+            "/learning/roadmaps",
+            headers=headers,
+            json={
+                "resume_id": resume_id,
+                "job_ids": [job_id],
+                "career_goal": None,
+                "consent_to_external_processing": False,
+            },
+        )
+        report = client.post(
+            "/skill-gap/analyze",
+            headers=headers,
+            json={
+                "resume_id": resume_id,
+                "job_ids": [job_id],
+                "career_goal": None,
+                "consent_to_external_processing": False,
+            },
+        )
+        roadmap = client.post(
+            "/learning/roadmaps",
+            headers=headers,
+            json={
+                "gap_report_id": report.json()["report_id"],
+                "resume_id": resume_id,
+                "job_ids": [job_id],
+                "career_goal": None,
+                "consent_to_external_processing": True,
+            },
+        )
+        activity_id = roadmap.json()["activities"][0]["activity_id"]
+        unconfirmed = client.patch(
+            f"/learning/activities/{activity_id}",
+            headers=headers,
+            json={
+                "status": "completed",
+                "personal_notes": "Finished a schema project.",
+                "project_evidence": "Added a PostgreSQL schema project.",
+                "completion_confirmed": False,
+            },
+        )
+        completed = client.patch(
+            f"/learning/activities/{activity_id}",
+            headers=headers,
+            json={
+                "status": "completed",
+                "personal_notes": "Finished a schema project.",
+                "project_evidence": "Added a PostgreSQL schema project.",
+                "completion_confirmed": True,
+            },
+        )
+        progress = client.get(
+            "/learning/progress",
+            headers=headers,
+            params={"roadmap_id": roadmap.json()["roadmap_id"]},
+        )
+        insights = client.get(
+            "/learning/insights",
+            headers=headers,
+            params={
+                "roadmap_id": roadmap.json()["roadmap_id"],
+                "gap_report_id": report.json()["report_id"],
+            },
+        )
+
+    assert denied.status_code == 400
+    assert denied.json()["code"] == "consent_required"
+    assert roadmap.status_code == 200
+    assert len(roadmap.json()["activities"]) == 1
+    assert unconfirmed.status_code == 400
+    assert unconfirmed.json()["code"] == "completion_confirmation_required"
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert progress.status_code == 200
+    assert progress.json()["completed_activities"] == 1
+    assert progress.json()["completion_percentage"] == 100
+    assert insights.status_code == 200
+    assert insights.json()["completed_activities"] == 1
+    assert "readiness score" in insights.json()["caveat"]
+
+
+def test_phase8_readiness_progress_recommendations_and_timeline_use_real_records():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Career Intelligence Student",
+            email="career-intelligence@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python API project.",
+            skills=json.dumps(["Python"]),
+        )
+        job = Job(
+            title="Backend Engineer",
+            description="Python and PostgreSQL required.",
+            required_skills=json.dumps(["Python", "PostgreSQL"]),
+        )
+        db.add_all([resume, job])
+        db.commit()
+        db.refresh(resume)
+        db.refresh(job)
+        match = MatchResult(
+            user_id=student.id,
+            resume_id=resume.id,
+            job_id=job.id,
+            skill_match=60,
+            semantic_match=70,
+            final_match=65,
+            matched_skills=json.dumps(["Python"]),
+            missing_skills=json.dumps(["PostgreSQL"]),
+        )
+        roadmap = LearningRoadmap(
+            user_id=student.id,
+            resume_id=resume.id,
+            career_goal="Backend developer",
+            target_job_ids_json=json.dumps([job.id]),
+            roadmap_json=json.dumps(
+                {
+                    "learning_goal": "Become backend practice-ready",
+                    "summary": "Practice PostgreSQL-backed APIs.",
+                    "limitations": ["Advisory only."],
+                    "stages": [],
+                }
+            ),
+        )
+        db.add_all([match, roadmap])
+        db.commit()
+        db.refresh(roadmap)
+        activity = LearningActivity(
+            roadmap_id=roadmap.id,
+            user_id=student.id,
+            stage="Practical application",
+            skill_name="PostgreSQL",
+            learning_objective="Build a SQL-backed API",
+            prerequisites_json=json.dumps(["SQL"]),
+            sequence=1,
+            practical_exercises_json=json.dumps(["Write joins"]),
+            mini_project="Build a database API",
+            portfolio_project="Document the API",
+            estimated_duration="2 weeks",
+            completion_criteria="Submit project evidence",
+            evidence_required="Project evidence",
+            status="in_progress",
+            project_evidence="A PostgreSQL API repository",
+        )
+        db.add(activity)
+        db.commit()
+        token = issue_token(student)["access_token"]
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {token}"}
+        overview = client.get("/career-intelligence/overview", headers=headers)
+        readiness = client.get("/career-intelligence/readiness", headers=headers)
+        progress = client.get("/career-intelligence/progress", headers=headers)
+        timeline = client.get("/career-intelligence/timeline", headers=headers)
+        recommendations = client.get(
+            "/career-intelligence/recommendations",
+            headers=headers,
+        )
+
+    assert overview.status_code == 200
+    assert overview.json()["saved_match_count"] == 1
+    assert overview.json()["project_evidence_count"] == 1
+    assert readiness.status_code == 200
+    assert len(readiness.json()["dimensions"]) == 6
+    assert all(
+        "limitation" not in dimension
+        for dimension in readiness.json()["dimensions"]
+    )
+    assert readiness.json()["limitation"]
+    assert progress.status_code == 200
+    assert progress.json()["learning_in_progress"] == 1
+    assert timeline.status_code == 200
+    assert any(
+        event["event_type"] == "job_match_created"
+        for event in timeline.json()
+    )
+    assert recommendations.status_code == 200
+    assert recommendations.json()
+    assert all(
+        recommendation["supporting_evidence"] is not None
+        for recommendation in recommendations.json()
+    )
+
+
+def test_phase8_career_goals_require_owner_and_explicit_completion():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        owner = User(
+            name="Goal Owner",
+            email="goal-owner@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        other = User(
+            name="Goal Other",
+            email="goal-other@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add_all([owner, other])
+        db.commit()
+        db.refresh(owner)
+        db.refresh(other)
+        owner_token = issue_token(owner)["access_token"]
+        other_token = issue_token(other)["access_token"]
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        created = client.post(
+            "/career-goals",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "title": "Become a backend developer",
+                "description": "Build portfolio-ready backend services.",
+                "target_role": "Backend Engineer",
+                "target_skill": "PostgreSQL",
+                "target_date": None,
+                "roadmap_id": None,
+            },
+        )
+        goal_id = created.json()["goal_id"]
+        cross_read = client.get(
+            f"/career-goals/{goal_id}",
+            headers={"Authorization": f"Bearer {other_token}"},
+        )
+        unconfirmed = client.post(
+            f"/career-goals/{goal_id}/complete",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "completion_evidence": "Backend project completed",
+                "completion_confirmed": False,
+            },
+        )
+        completed = client.post(
+            f"/career-goals/{goal_id}/complete",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "completion_evidence": "Backend project completed",
+                "completion_confirmed": True,
+            },
+        )
+        archived = client.post(
+            f"/career-goals/{goal_id}/archive",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+
+    assert created.status_code == 200
+    assert created.json()["status"] == "not_started"
+    assert cross_read.status_code == 404
+    assert unconfirmed.status_code == 400
+    assert unconfirmed.json()["code"] == "completion_confirmation_required"
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert completed.json()["completion_evidence"] == "Backend project completed"
+    assert archived.status_code == 200
+    assert archived.json()["status"] == "archived"
+
+
+def test_phase7_memory_lifecycle_duplicate_sensitive_and_disabled_retrieval():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        owner = User(
+            name="Memory Owner",
+            email="memory-owner@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        other = User(
+            name="Memory Other",
+            email="memory-other@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add_all([owner, other])
+        db.commit()
+        db.refresh(owner)
+        db.refresh(other)
+        owner_token = issue_token(owner)["access_token"]
+        other_token = issue_token(other)["access_token"]
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        candidate = client.post(
+            "/student-memory/candidates",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "category": "career_goals",
+                "content": "Become a backend developer",
+                "source_type": "student_stated",
+                "confidence": "high",
+            },
+        )
+        duplicate = client.post(
+            "/student-memory/candidates",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "category": "career_goals",
+                "content": "Become a backend developer",
+                "source_type": "student_stated",
+                "confidence": "high",
+            },
+        )
+        sensitive = client.post(
+            "/student-memory/candidates",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "category": "career_goals",
+                "content": "My password is secret123",
+                "source_type": "student_stated",
+                "confidence": "high",
+            },
+        )
+        memory_id = candidate.json()["memory_id"]
+        approved = client.post(
+            f"/student-memory/{memory_id}/approve",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+        edited = client.patch(
+            f"/student-memory/{memory_id}",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={
+                "category": "target_job_roles",
+                "content": "Backend software engineer",
+            },
+        )
+        cross_user = client.delete(
+            f"/student-memory/{memory_id}",
+            headers={"Authorization": f"Bearer {other_token}"},
+        )
+        disabled = client.patch(
+            "/student-memory/settings",
+            headers={"Authorization": f"Bearer {owner_token}"},
+            json={"memory_enabled": False},
+        )
+        deleted = client.delete(
+            f"/student-memory/{memory_id}",
+            headers={"Authorization": f"Bearer {owner_token}"},
+        )
+
+    assert candidate.status_code == 200
+    assert duplicate.json()["memory_id"] == candidate.json()["memory_id"]
+    assert sensitive.status_code == 422
+    assert sensitive.json()["code"] == "sensitive_memory_excluded"
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert edited.status_code == 200
+    assert edited.json()["content"] == "Backend software engineer"
+    assert cross_user.status_code == 404
+    assert disabled.status_code == 200
+    assert disabled.json()["memory_enabled"] is False
+    assert deleted.json()["deleted"] is True
+
+
+def test_phase7_orchestration_consent_routing_and_memory_disabled():
+    Base.metadata.create_all(bind=engine)
+    with TestingSessionLocal() as db:
+        student = User(
+            name="Orchestration Student",
+            email="orchestration@example.com",
+            password_hash="unused",
+            role="student",
+        )
+        db.add(student)
+        db.commit()
+        db.refresh(student)
+        resume = Resume(
+            user_id=student.id,
+            resume_number=1,
+            filename="resume.pdf",
+            file_path="unused",
+            extracted_text="Python API experience.",
+            skills=json.dumps(["Python"]),
+        )
+        job = Job(
+            title="Backend Engineer",
+            description="Python and PostgreSQL backend.",
+            required_skills=json.dumps(["Python", "PostgreSQL"]),
+        )
+        db.add_all([resume, job])
+        db.commit()
+        db.refresh(resume)
+        db.refresh(job)
+        resume_id, job_id = resume.id, job.id
+        token = issue_token(student)["access_token"]
+
+    app = create_ai_test_app(FakeAIProvider({}), _ai_settings())
+    with TestClient(app) as client:
+        denied = client.post(
+            "/career-orchestrator/chat",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "message": "What should I improve for backend development?",
+                "consent_to_external_processing": False,
+                "resume_id": resume_id,
+                "job_id": job_id,
+            },
+        )
+        career_guidance = client.post(
+            "/career-orchestrator/chat",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "message": "I want to become a backend developer. What should I improve?",
+                "consent_to_external_processing": True,
+                "resume_id": resume_id,
+                "job_id": job_id,
+            },
+        )
+        cross_resume = client.post(
+            "/career-orchestrator/chat",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "message": "Review my resume",
+                "consent_to_external_processing": True,
+                "resume_id": 999999,
+                "job_id": None,
+            },
+        )
+
+    assert denied.status_code == 400
+    assert denied.json()["code"] == "consent_required"
+    assert career_guidance.status_code == 200
+    assert career_guidance.json()["intent"] == "career_guidance"
+    assert career_guidance.json()["selected_specialists"] == [
+        "resume_intelligence",
+        "job_intelligence",
+        "skill_gap_learning",
+    ]
+    assert len(career_guidance.json()["specialist_results"]) == 3
+    assert career_guidance.json()["memory_candidates"]
+    assert cross_resume.status_code == 404

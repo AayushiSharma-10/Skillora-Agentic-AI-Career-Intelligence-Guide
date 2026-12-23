@@ -26,7 +26,26 @@ export default function JobSearch() {
   }
 
   useEffect(() => {
-    searchJobs("");
+    let active = true;
+    async function loadInitialJobs() {
+      setLoading(true);
+      setError("");
+      try {
+        const response = await API.get("/student/jobs/search", { params: { q: "" } });
+        if (!active) return;
+        const list = response.data.jobs || [];
+        setJobs(list);
+        setSelectedJob(list[0] || null);
+      } catch (err) {
+        if (active) setError(err.response?.data?.detail || "Could not search jobs.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadInitialJobs();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
@@ -98,7 +117,15 @@ export default function JobSearch() {
                   <span className="chip" key={skill}>{skill}</span>
                 ))}
               </div>
-              <Link to="/match" className="btn btn-amber">Match my resume</Link>
+              <div className="ji-actions">
+                <Link to="/match" className="btn btn-amber">Match my resume</Link>
+                <Link
+                  to={`/job-intelligence?job_id=${selectedJob.job_id}`}
+                  className="btn btn-secondary"
+                >
+                  Explore job intelligence
+                </Link>
+              </div>
             </>
           )}
         </section>

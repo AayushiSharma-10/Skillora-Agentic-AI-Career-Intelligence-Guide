@@ -51,3 +51,11 @@ CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+DEBUG_MODE = os.getenv("DEBUG_MODE", "false").strip().lower() == "true"
+RESUME_RETENTION_DAYS = _positive_int("RESUME_RETENTION_DAYS", 365)
+MALWARE_SCAN_REQUIRED = os.getenv(
+    "MALWARE_SCAN_REQUIRED",
+    "false",
+).strip().lower() == "true"
+RATE_LIMIT_PER_MINUTE = _positive_int("RATE_LIMIT_PER_MINUTE", 60)

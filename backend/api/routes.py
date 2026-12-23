@@ -22,7 +22,17 @@ from config import (
 from database import engine
 from job_service import search_job_records
 from match_service import build_match_result
-from models import Job, MatchResult, Resume, User
+from models import (
+    Job,
+    LearningActivity,
+    LearningRoadmap,
+    MatchResult,
+    Resume,
+    ResumeIntelligenceReport,
+    ResumeSuggestionDecision,
+    StudentSkillEvidence,
+    User,
+)
 from resume_parser import extract_text_from_pdf
 from schemas import AdminCreate, JobCreate, JobUpdate, UserCreate, UserLogin
 from skill_extractor import extract_skills

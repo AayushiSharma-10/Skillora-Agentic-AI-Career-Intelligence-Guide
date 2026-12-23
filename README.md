@@ -19,6 +19,7 @@ Skillora/
 │   │   ├── services/              # Resume, job, and career services
 │   │   └── validators/            # Structured response validation
 │   ├── resume_intelligence/       # Evidence schemas, quality rubric, and analysis service
+│   ├── job_intelligence/          # Evidence-backed job analysis and suitability
 │   ├── migrations/                # Alembic schema history
 │   ├── tests/                     # API and migration tests
 │   ├── uploads/                   # Local runtime data; ignored by Git
@@ -170,7 +171,7 @@ Phase 3 career-agent endpoints (student JWT required):
 - `GET /agent/tools` returns the validated tool catalog.
 - `POST /agent/chat` accepts a message, strict external-processing consent, and optional student-owned conversation/resume/job IDs. The JWT determines the student identity; IDs in tool arguments cannot override ownership checks.
 
-The assistant reuses existing resume, saved-match, job-search, skill-gap, recommendation, and career-insight logic. It executes tools sequentially, validates every argument against a strict schema, rejects unknown or repeated calls, returns explicit limit statuses, and keeps conversation history bounded by the configured TTL and message limit. Run matching through the existing Match & Roadmap workflow before asking for an explanation of a saved match.
+The assistant reuses existing resume, saved-match, job-search, skill-gap, recommendation, and career-insight logic. Phase 5 adds `analyze_job_intelligence` for evidence-backed job analysis or resume-to-job suitability, and `compare_jobs` for existing job records and this student's saved matches. Existing `get_job_matches` continues to provide saved ranked recommendations. The assistant executes tools sequentially, validates every argument against a strict schema, rejects unknown or repeated calls, returns explicit limit statuses, and keeps conversation history bounded by the configured TTL and message limit. Run matching through the existing Match & Roadmap workflow before asking for an explanation of a saved match.
 
 Phase 4 Resume Intelligence endpoints (student JWT required):
 
@@ -182,6 +183,65 @@ Phase 4 Resume Intelligence endpoints (student JWT required):
 The service reuses the existing PDF text extraction, deterministic skill tags, AI provider, and saved job matches. Each reported claim includes exact resume evidence and is labeled as extracted or inferred; invalid evidence is rejected. Quality scores are a transparent content heuristic over extracted text. Visual layout, typography, spacing, and PDF formatting are not scored. Career-fit assessments refer only to saved matches and preserve their deterministic scores. The existing Career Assistant also has dedicated tools for profile, quality, strengths/weaknesses, improvements, and career suitability; it can reuse a saved report or create one after the chat request's consent.
 
 Report history and suggestion decisions are stored in additive `resume_intelligence_reports` and `resume_suggestion_decisions` tables. The migration does not alter existing resumes, users, jobs, or match results. Reports include evidence excerpts but do not duplicate the full resume text. No report-retention or deletion workflow is currently provided; apply an appropriate data-retention policy before production deployment.
+
+Phase 5 Job Intelligence endpoints (student JWT required):
+
+- `POST /job-intelligence/jobs/{job_id}/analyze` accepts `{"consent_to_external_processing": true}` and creates a structured analysis of an existing database job. `GET /job-intelligence/jobs/{job_id}/analysis` returns the current cached analysis.
+- `POST /job-intelligence/jobs/{job_id}/suitability` accepts `resume_id` and explicit consent. It validates resume ownership, redacts contact details, and returns evidence-backed findings plus an unchanged saved match snapshot when one exists.
+- `POST /job-intelligence/compare` compares two to five existing job IDs and optionally returns this student's saved match rows for an owned resume.
+- `GET /job-intelligence/recommendations?resume_id=...` returns this student's saved matches in their existing rank order. Optional `location`, `work_type`, and `skill` filters use existing job metadata and stored skill tags; `limit` is between 1 and 50.
+
+Job analysis claims must cite exact excerpts from the stored description. Suitability claims must cite both job evidence and resume evidence; an unmentioned qualification is reported as not evidenced, not as proof that the student lacks it. AI assessments are advisory and never produce, recalculate, or update deterministic match scores. Comparison and recommendations read only existing database jobs and the authenticated student's `MatchResult` rows; run the existing matching workflow first if no saved result is available.
+
+The additive `job_intelligence_analyses` table caches job-only analysis keyed by a fingerprint of the job's current stored fields; updating a job makes its old analysis unavailable for the new source version. It stores no student or resume data. Suitability reports are returned on demand and are not persisted. The source CSV has separate `Experience` and `Qualifications` columns, but the current importer does not preserve `Experience` as a dedicated model field; it merges selected text columns into `Job.description`. Consequently, structured analysis can only distinguish fields supported by the stored description and existing job metadata. Database skill tags are shown as tags, not automatically treated as must-have requirements.
+
+Phase 6 Skill Gap and Learning endpoints (student JWT required):
+
+- `GET /skill-gap/profile` returns normalized resume, saved-match, and student-entered skill evidence.
+- `POST /skill-gap/profile/evidence` records explicit student-entered skill evidence.
+- `POST /skill-gap/analyze` creates a deterministic gap report for an owned resume and selected existing jobs or a general career goal.
+- `GET /skill-gap/reports/{report_id}` returns a saved report.
+- `POST /learning/roadmaps` requires explicit consent and creates an AI-assisted practical roadmap.
+- `GET /learning/roadmaps`, `GET /learning/roadmaps/{roadmap_id}`, `GET /learning/progress`, and `GET /learning/insights` provide saved roadmaps and learning insights.
+- `PATCH /learning/activities/{activity_id}` records not-started, in-progress, or explicitly confirmed completed status plus notes and project evidence.
+
+The Phase 6 migration `20261223_0005` is additive. It adds student-owned skill evidence, gap reports, roadmaps, and activities. It does not rewrite or delete existing users, resumes, jobs, matches, resume reports, or job analyses. Student-entered evidence remains separate from resume evidence, and progress completion requires explicit confirmation plus notes or project evidence. Roadmap activities do not prove a proficiency level or expert readiness.
+
+Phase 6 reuses skill normalization, the existing resume and Job Intelligence records, saved deterministic match snapshots, the centralized AI provider, AI quotas, consent, usage logging, and the bounded Career Assistant tool registry. The Career Assistant includes `analyze_student_skill_gaps`, `generate_learning_roadmap`, and `update_learning_progress` for selected student contexts; it does not perform autonomous learning or modify resumes.
+
+Phase 7 Student Memory and LangGraph orchestration:
+
+- `GET /student-memory`, `POST /student-memory/candidates`, `POST /student-memory/{memory_id}/approve`, `POST /student-memory/{memory_id}/reject`, `PATCH /student-memory/{memory_id}`, `POST /student-memory/{memory_id}/archive`, and `DELETE /student-memory/{memory_id}` manage owned career memories.
+- `GET /student-memory/settings` and `PATCH /student-memory/settings` control persistent memory retrieval.
+- `POST /career-orchestrator/chat` runs the bounded LangGraph Career Orchestrator. It deterministically routes to Resume, Job, Skill Gap/Learning, or no specialist, then combines validated specialist summaries.
+- Memory is not stored from every conversation. Candidates require explicit creation and approval, AI-inferred candidates remain distinguishable, and memory disabled prevents retrieval.
+- Sensitive email addresses, phone numbers, passwords, API keys, secrets, tokens, and raw conversation/resume requests are rejected or excluded from memory content.
+- LangGraph state is in-memory and request-scoped; no graph checkpoint database or vector store is used.
+
+The additive `20261223_0006_student_memory` migration creates `student_memory_settings` and `student_career_memories`. It does not alter or remove existing users or intelligence records. The migration remains forward-safe and no previous migration is rewritten.
+
+Install the new orchestration dependency from `backend/requirements.txt`:
+
+```powershell
+cd backend
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+LangGraph 0.6.x is used as a bounded orchestration library. The workflow limits execution to five graph steps and uses an allowlisted deterministic specialist route. It does not create LangGraph checkpoints, execute arbitrary Python or shell commands, apply resume edits, or change deterministic match scores.
+
+Phase 8 Career Intelligence:
+
+- `GET /career-intelligence/overview` combines actual student-owned goals, resume status, skills, saved matches, learning progress, and project evidence.
+- `GET /career-intelligence/readiness` reports separate resume, skill, job alignment, learning, portfolio, and career goal dimensions.
+- `GET /career-intelligence/progress` summarizes real completed learning, in-progress work, remaining activities, project evidence, and goals.
+- `GET /career-intelligence/timeline` builds an ordered timeline from existing resume, match, learning, project, goal, and approved-memory records.
+- `GET /career-intelligence/recommendations` derives evidence-based next actions from existing gaps and records.
+- `GET /career-goals`, `POST /career-goals`, `GET /career-goals/{goal_id}`, `PATCH /career-goals/{goal_id}`, `POST /career-goals/{goal_id}/complete`, and `POST /career-goals/{goal_id}/archive` manage student-owned career goals.
+
+The additive `20261223_0007_career_goals` migration creates only the `career_goals` table. Readiness dimensions use documented status rules and no percentage or employment-prediction score. Missing evidence is reported as insufficient data, not as proof of inability. Career goal completion requires explicit confirmation and evidence. Existing deterministic match scores are read unchanged.
+
+Career Assistant tools include `get_career_readiness_overview`, `get_career_progress`, and existing career, learning, and job tools. Goal creation and completion remain explicit REST or dashboard actions; the assistant does not silently complete goals or edit resumes.
 
 ## Verification
 
@@ -198,7 +258,7 @@ npm run lint
 npm run build
 ```
 
-## Limitations and Phase 4
+## Limitations and Current Scope
 
 - PostgreSQL and credentials are required to start the full API; automated tests use an isolated test database.
 - The repository includes `data/job_descriptions.csv`; startup imports its jobs when the database has none and retains existing PostgreSQL jobs.
@@ -208,4 +268,5 @@ npm run build
 - Full `npm run lint` still reports existing issues in `Dashboard.jsx`, `JobSearch.jsx`, and `Upload.jsx`; changed frontend files pass targeted lint and the production build passes.
 - Resume Intelligence depends on machine-extractable PDF text; scanned/image-only resumes may not yield enough evidence. Its quality rubric does not assess visual design.
 - Resume suggestions are advisory and never update the uploaded PDF or create a rewritten resume file.
+- Job Intelligence can only analyze fields retained by the existing `Job` model; it does not enrich jobs from external boards or invent missing salary, location, experience, or education details.
 - The career assistant is a bounded conversational agent; it does not include autonomous background work, job-board integrations, or deployment infrastructure.

@@ -9,7 +9,7 @@ export default function Dashboard() {
   const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [newUser, setNewUser] = useState(isNewUser);
+  const newUser = isNewUser();
   const [selectedResumeId, setSelectedResumeId] = useState("");
   const [careerConsent, setCareerConsent] = useState(false);
   const [careerLoading, setCareerLoading] = useState(false);

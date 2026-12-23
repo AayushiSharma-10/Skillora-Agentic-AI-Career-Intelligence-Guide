@@ -31,7 +31,23 @@ export default function Upload() {
   }
 
   useEffect(() => {
-    loadResumes();
+    let active = true;
+    async function initialLoad() {
+      setListLoading(true);
+      try {
+        const response = await API.get("/student/resumes");
+        if (!active) return;
+        setResumes(response.data.resumes || []);
+      } catch (err) {
+        if (active) setError(err.response?.data?.detail || "Could not load your resumes.");
+      } finally {
+        if (active) setListLoading(false);
+      }
+    }
+    initialLoad();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const pickFile = (next) => {
